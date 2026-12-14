@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "dataset": {
+    "name": "customers",
+    "source": {"type": "path", "format": "delta", "path": "s3://my-lake/crm/customers"},
+    "filters": {"any": ["country IN ('US', 'CA')", "region = 'EU' AND country NOT IN ('UK')"]}
+  },
+  "results": {"sink": "path", "path": "s3://my-bucket/dq/results/", "format": "parquet"},
+  "tags": {"team": "crm"},
+  "checks": [
+    {
+      "name": "customers_core",
+      "constraints": [
+        {"rule_id": "CU-001", "type": "is_complete", "column": "customer_id"},
+        {"rule_id": "CU-002", "type": "is_unique", "column": "customer_id"},
+        {"rule_id": "CU-003", "type": "has_completeness", "column": "email", "assertion": ">= 0.9"},
+        {"rule_id": "CU-004", "type": "satisfies", "expression": "signup_date <= current_date()"}
+      ]
+    }
+  ],
+  "custom_sql": [
+    {
+      "rule_id": "CU-010",
+      "name": "no_duplicate_emails",
+      "sql": "SELECT COUNT(*) - COUNT(DISTINCT lower(email)) FROM {table} WHERE email IS NOT NULL",
+      "assertion": "== 0"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+version: 1
+dataset:
+  name: orders
+  source: {type: table, table: sales_db.orders}
+  filters:
+    - "dt = DATE'${run_date}'"
+    - "status NOT IN ('DRAFT')"
+results:
+  sink: none
+  metrics_repository: ${metrics_repository}
+tags: {team: sales}
+
+checks:
+  - name: orders_core
+    level: error
+    constraints:
+      - {rule_id: BR-001, type: is_complete, column: order_id, description: "Every order has an ID"}
+      - {rule_id: BR-002, type: is_unique, column: order_id}
+      - {rule_id: BR-003, type: has_size, assertion: ">= 1"}
+      - rule_id: BR-004
+        type: is_complete
+        column: country
+        filter: {any: ["region = 'US'", "region IN ('APAC')"]}
+  - name: orders_quality
+    level: warning
+    constraints:
+      - {rule_id: BR-101, type: is_contained_in, column: status, values: [NEW, SHIPPED]}
+
+custom_sql:
+  - rule_id: BR-010
+    name: no_negative_amounts
+    sql: "SELECT COUNT(*) FROM {table} WHERE amount < 0"
+    assertion: "== 0"
+
+anomaly_detection:
+  - {rule_id: AN-001, metric: size, strategy: relative_rate_of_change, max_rate_decrease: 0.5}

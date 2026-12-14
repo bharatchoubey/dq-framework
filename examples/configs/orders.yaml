@@ -1,0 +1,75 @@
+# Data quality rules for the sales_db.orders lake table.
+# Run with: DataQualityRunner(spark).run("orders.yaml", params={"run_date": "2026-12-05"})
+version: 1
+
+dataset:
+  name: orders
+  source:
+    type: table                         # or: {type: path, format: delta, path: s3://lake/orders}
+    table: sales_db.orders
+  filters:                              # a list is combined with AND
+    - "dt = '${run_date}'"              # partition filter, so only one day is read
+    - "status NOT IN ('TEST', 'DRAFT')"
+
+results:
+  sink: table                           # table | path | none
+  table_namespace: dq_results           # creates dq_results.dq_check_results and dq_results.dq_metrics
+  format: parquet                       # parquet | delta | iceberg
+  metrics_repository: s3://my-bucket/dq/metrics/
+
+tags:
+  team: sales
+  tier: "1"
+
+checks:
+  - name: orders_core
+    level: error                        # a failed error-level rule fails the run
+    constraints:
+      - {rule_id: BR-001, type: is_complete, column: order_id, description: "Every order has an ID"}
+      - {rule_id: BR-002, type: is_unique, column: order_id}
+      - {rule_id: BR-003, type: has_size, assertion: ">= 1000"}
+      - {rule_id: BR-004, type: is_contained_in, column: status, values: [NEW, SHIPPED, CANCELLED]}
+      - {rule_id: BR-005, type: is_non_negative, column: amount}
+
+  - name: orders_regional
+    level: warning                      # reported, but does not fail the run
+    constraints:
+      - rule_id: BR-101
+        type: has_completeness
+        column: email
+        assertion: ">= 0.95"
+        filter: "channel IN ('online', 'app') OR is_registered = true"
+      - rule_id: BR-102
+        type: is_complete
+        column: vat_number
+        filter:
+          all: ["region = 'EU'", "country NOT IN ('UK', 'CH')"]
+      - rule_id: BR-103
+        type: has_pattern
+        column: zip_code
+        pattern: "^[0-9]{5}$"
+        assertion: ">= 0.99"
+        filter: "country = 'US'"
+
+custom_sql:
+  - rule_id: BR-201
+    name: no_future_orders
+    sql: "SELECT COUNT(*) FROM {table} WHERE order_ts > current_timestamp()"
+    assertion: "== 0"
+  - rule_id: BR-202
+    name: shipped_orders_have_a_ship_date
+    level: warning
+    sql: "SELECT COUNT(*) FROM {table} WHERE status = 'SHIPPED' AND ship_date IS NULL"
+    assertion: "== 0"
+
+anomaly_detection:
+  - rule_id: AN-001
+    level: error
+    metric: size
+    strategy: relative_rate_of_change
+    max_rate_decrease: 0.5              # fail if today's row count is less than half of the last run
+  - rule_id: AN-002
+    metric: completeness
+    column: email
+    strategy: absolute_change
+    max_rate_decrease: -0.05            # warn if completeness drops by more than 5 points
